@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Henon Lag Regression Control</title>
+<meta name="claude:search" content="A report in the style of a knitted R Markdown page: a linear-regression control for the delay-encoded Hénon sequence. It defines the sequence, its normalization, the gaps between stimulation pulses, the regression on the previous h gaps, the training and test sets, and shows test error against h with error bars.">
+<style>
+:root{color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:#222;font:15px/1.55 "Helvetica Neue",Helvetica,Arial,sans-serif}
+main{max-width:790px;margin:0 auto;padding:28px 20px 70px}
+h1.title{font-size:34px;color:#a4201d;margin:10px 0 6px;font-weight:600;line-height:1.15}
+h2.sub{font-size:26px;color:#1a1a8c;margin:4px 0 10px;font-weight:600;line-height:1.2}
+.meta{font-size:14px;color:#222;margin:0 0 22px}
+h1{font-size:25px;color:#1a1a8c;font-weight:600;margin:40px 0 12px;padding-bottom:4px;border-bottom:1px solid #e3e3e3;line-height:1.2}
+h1.title{border:0;padding:0}
+h3{font-size:19px;color:#1a1a8c;font-weight:600;margin:26px 0 8px}
+p,ul{margin:0 0 14px}
+li{margin-bottom:5px}
+code{font-family:Menlo,Consolas,monospace;font-size:13px;background:#f3f3f3;padding:1px 4px;border-radius:3px}
+blockquote{margin:16px 0;padding:6px 18px;border-left:5px solid #e0e0e0;background:#fafafa}
+blockquote p{margin:8px 0}
+details.code{margin:12px 0 0}
+details.code summary{list-style:none;cursor:pointer;margin-left:auto;width:max-content;font-size:12px;color:#444;border:1px solid #c8c8c8;border-radius:4px;padding:2px 10px;background:#f7f7f7}
+details.code summary::-webkit-details-marker{display:none}
+details.code summary:focus-visible{outline:2px solid #1a1a8c;outline-offset:2px}
+pre{font:12.5px/1.45 Menlo,Consolas,monospace;margin:6px 0 0;padding:10px 12px;border:1px solid #dcdcdc;border-radius:4px;overflow-x:auto;background:#f6f6f6;white-space:pre}
+pre.out{background:#fff;border:1px solid #e6e6e6;color:#444;margin:6px 0 16px}
+figure{margin:18px 0 22px;text-align:center}
+figure img{max-width:100%;height:auto}
+figcaption{font-size:13px;color:#444;margin-top:6px;text-align:left}
+nav.toc{display:none}
+@media (min-width:1180px){
+  nav.toc{display:block;position:fixed;top:40px;right:28px;width:200px;font-size:12.5px;line-height:1.4}
+  nav.toc a{display:block;color:#555;text-decoration:none;padding:5px 8px;border-left:3px solid #e3e3e3}
+  nav.toc a:hover{color:#1a1a8c;border-left-color:#1a1a8c}
+}
+mjx-container[display="true"]{overflow-x:auto;overflow-y:hidden}
+</style>
+<script>window.MathJax={tex:{inlineMath:[['\\(','\\)']],displayMath:[['$$','$$']]}};</script>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-svg.js" async></script>
+</head>
+<body>
+<nav class="toc" aria-label="Contents"><a href="#s1">1 The Hénon sequence</a><a href="#s2">2 Normalizing to [−1, 1]</a><a href="#s3">3 Encoding into gaps</a><a href="#s4">4 Regression of the next gap on the previous h gaps</a><a href="#s5">5 Test error</a></nav>
+<main>
+
+<h1 class="title">Hénon lag regression control</h1>
+<h2 class="sub">How large should the next-step error be without an organoid?</h2>
+<p class="meta"><em>Linear regression on the previous <i>h</i> gaps of the delay-encoded Hénon sequence</em><br><em>2026-12-09</em></p>
+
+<blockquote>
+<p>I think a proper control is to use a linear function to predict this nonlinear function and see how bad the error is going to be. Here the organoid is ignored completely. I simulate the sequence exactly as in the file you shared, <code>RC4Maxwell_Henon_Train.ipynb</code> (a Jupyter notebook; I call it <b>the RC script</b> on this page). The Python code under the “Code” buttons here is separate: I wrote it for this page, and it only copies the RC script's steps. I turn it into the delays between stimulation pulses, and fit a line that predicts the next delay from the previous <i>h</i> delays. The test error of that line is the number the organoid's error should be compared with.</p>
+</blockquote>
+
+<h1 id="s1">1 The Hénon sequence</h1>
+<p>Only the <i>x</i> coordinate of the Hénon map is used, and it follows a rule in <i>x</i> alone. Start from <i>x</i><sub>0</sub> = 0 and <i>x</i><sub>1</sub> = 1 (this is what the usual two-variable form gives when it starts from the origin), take <i>a</i> = 1.4 and <i>b</i> = 0.3, and for <i>n</i> ≥ 2 let
+$$x_n = 1 - a\,x_{n-1}^2 + b\,x_{n-2} .$$
+This reproduces <code>reservoirpy.datasets.henon_map</code>, which the RC script calls. The training set has <i>T</i> = 220 points and the test set has <i>S</i> = 100 points. The RC script generates <i>N</i> = <i>T</i> + <i>S</i> + 2 = 322 values, <i>x</i><sub>0</sub>, …, <i>x</i><sub>321</sub> (the 2 is twice <code>numPredictionSteps</code> = 1). The rule has no randomness, so this page regenerates the same 322 values instead of reading a recorded file; the data actually recorded in the experiments are not used here.</p>
+<details class="code"><summary>Code</summary><pre>import numpy as np
+
+a, b = 1.4, 0.3
+T, S = 220, 100          # training and test sizes (numTrainDataPts, numTestDataPts in RC4Maxwell_Henon_Train.ipynb)
+N = T + S + 2            # henon_map(totalNumDataPts + 2 * numPredictionSteps)
+
+def henon(n, a=1.4, b=0.3, x0=0.0, x1=1.0):
+    &quot;&quot;&quot;x_n = 1 - a x_{n-1}^2 + b x_{n-2}, with x_0 = 0 and x_1 = 1 as in reservoirpy.datasets.henon_map&quot;&quot;&quot;
+    x = np.zeros(n)
+    x[0], x[1] = x0, x1
+    for i in range(2, n):
+        x[i] = 1 - a * x[i - 1] ** 2 + b * x[i - 2]
+    return x
+
+x_raw = henon(N, a, b)
+print(&quot;N =&quot;, N)
+print(&quot;raw range:&quot;, round(x_raw.min(), 3), &quot;to&quot;, round(x_raw.max(), 3))
+print(&quot;first five:&quot;, np.round(x_raw[:5], 4))</pre></details><pre class="out"># N = 322
+# raw range: -1.283 to 1.271
+# first five: [ 0.      1.     -0.4     1.076  -0.7409]</pre>
+<details class="code"><summary>Code</summary><pre>fig, ax = plt.subplots(figsize=(6.8, 2.4))
+ax.plot(np.arange(N), x_raw, color=&quot;#1b3a6b&quot;, lw=0.9, marker=&quot;o&quot;, ms=2.2)
+ax.set_xlabel(&quot;step n&quot;)
+ax.set_ylabel(&quot;raw $x_n$&quot;)
+ax.set_title(&quot;The Hénon sequence is irregular but fully determined by two numbers a and b&quot;)
+ax.margins(x=0.01, y=0.06)
+fig.savefig(&quot;fig1_1.png&quot;, dpi=200)</pre></details><figure><img src="figs/figure-1.png" alt="Raw Hénon x against step" ><figcaption>Figure 1.1: The raw sequence, 322 points.</figcaption></figure>
+
+<h1 id="s2">2 Normalizing to [−1, 1]</h1>
+<p>As in the RC script, the whole sequence is rescaled so that its smallest value is −1 and its largest is +1:
+$$\tilde x_n = 2\,\frac{x_n-\min_m x_m}{\max_m x_m-\min_m x_m} - 1 .$$
+From here on, <i>x</i> means the rescaled value <i>x̃</i>.</p>
+<details class="code"><summary>Code</summary><pre>x = 2 * (x_raw - x_raw.min()) / (x_raw.max() - x_raw.min()) - 1
+print(&quot;normalized range:&quot;, x.min(), &quot;to&quot;, x.max())
+print(&quot;first five:&quot;, np.round(x[:5], 4))</pre></details><pre class="out"># normalized range: -1.0 to 1.0
+# first five: [ 0.0047  0.7875 -0.3085  0.847  -0.5754]</pre>
+<details class="code"><summary>Code</summary><pre>fig, ax = plt.subplots(figsize=(3.6, 3.3))
+ax.scatter(x[:-1], x[1:], s=9, color=&quot;#1b3a6b&quot;, alpha=0.8, linewidths=0)
+ax.set_xlabel(r&quot;$x_k$&quot;)
+ax.set_ylabel(r&quot;$x_{k+1}$&quot;)
+ax.set_title(&quot;The next value is a parabola in the current one&quot;)
+ax.set_aspect(&quot;equal&quot;)
+ax.margins(0.05)
+fig.savefig(&quot;fig2_1.png&quot;, dpi=200)</pre></details><figure><img src="figs/figure-2.png" alt="Return map of the normalized Hénon sequence" style="max-width:380px"><figcaption>Figure 2.1: Next value against current value for the normalized sequence. The points lie on a parabola, so no straight line in x predicts x<sub>k+1</sub> well. This is the nonlinearity the control has to live with.</figcaption></figure>
+
+<h1 id="s3">3 Encoding into gaps</h1>
+<p>The RC script's function <code>delay_encode</code> (stimulation period 1 s, <code>max_delay</code> = 0.8 s) fires pulse <i>k</i> at
+$$t_k = k + 0.4\,(1 - x_k)\ \text{seconds}.$$
+So each value moves its pulse off the 1 s grid by between 0 and 0.8 s. <b>The gap</b> is the delay between two consecutive pulses, in seconds:
+$$g_k = t_{k+1} - t_k = 1 + 0.4\,(x_k - x_{k+1}), \qquad k = 0, \dots, 320 .$$
+So <i>g</i><sub><i>k</i></sub> mixes two consecutive values of <i>x</i>. This is the paper's "delay between subsequent stimulation pulses" (1 s, adjusted by up to ±0.8 s), and it is the quantity whose prediction error the paper reports in seconds. With 322 pulses there are 321 gaps, so every error below is in seconds.</p>
+<details class="code"><summary>Code</summary><pre>max_delay = 0.8                                   # seconds, max_delay in RC4Maxwell_Henon_Train.ipynb
+t_pulse = np.arange(N) - (x - 1) / 2 * max_delay  # delay_encode: pulse k at k + 0.4 (1 - x_k)
+g = np.diff(t_pulse)                              # g_k = t_{k+1} - t_k, the delay between pulses k and k+1
+
+print(len(t_pulse), &quot;pulses,&quot;, len(g), &quot;gaps  (g_0, ..., g_%d)&quot; % (len(g) - 1))
+print(&quot;check g_k = 1 + 0.4 (x_k - x_{k+1}):&quot;, np.allclose(g, 1 + 0.4 * (x[:-1] - x[1:])))
+print(&quot;gap range (s):&quot;, round(g.min(), 3), &quot;to&quot;, round(g.max(), 3), &quot;  mean:&quot;, round(g.mean(), 3))
+print(&quot;first five pulse times:&quot;, np.round(t_pulse[:5], 4))
+print(&quot;first five gaps:       &quot;, np.round(g[:5], 4))</pre></details><pre class="out"># 322 pulses, 321 gaps  (g_0, ..., g_320)
+# check g_k = 1 + 0.4 (x_k - x_{k+1}): True
+# gap range (s): 0.535 to 1.8   mean: 0.999
+# first five pulse times: [0.3981 1.085  2.5234 3.0612 4.6301]
+# first five gaps:        [0.6868 1.4384 0.5378 1.569  0.5944]</pre>
+<details class="code"><summary>Code</summary><pre>fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(6.8, 2.6), gridspec_kw=dict(width_ratios=[1, 1.25]))
+K = 12
+ax1.vlines(np.arange(K), -0.5, 0.5, color=&quot;#c9ced6&quot;, lw=1, ls=&quot;:&quot;)
+ax1.vlines(t_pulse[:K], -0.5, 0.5, color=&quot;#1b3a6b&quot;, lw=1.8)
+ax1.plot([t_pulse[0], t_pulse[1]], [0.78, 0.78], color=&quot;#c0501a&quot;, lw=1.4)
+ax1.vlines([t_pulse[0], t_pulse[1]], 0.70, 0.86, color=&quot;#c0501a&quot;, lw=1.4)
+ax1.text((t_pulse[0] + t_pulse[1]) / 2, 0.9, r&quot;$g_0$&quot;, color=&quot;#c0501a&quot;, ha=&quot;center&quot;)
+ax1.set_ylim(-0.7, 1.15)
+ax1.set_yticks([])
+ax1.set_xlabel(&quot;time (s)&quot;)
+ax1.set_title(&quot;Pulses (solid) sit off the 1 s grid (dotted)&quot;)
+ax1.spines[&quot;left&quot;].set_visible(False)
+ax2.plot(np.arange(len(g)), g, color=&quot;#1b3a6b&quot;, lw=0.8)
+ax2.set_xlabel(&quot;k&quot;)
+ax2.set_ylabel(r&quot;gap $g_k$ (s)&quot;)
+ax2.set_title(&quot;Gaps lie between 0.5 and 1.8 s&quot;)
+ax2.margins(x=0.01, y=0.08)
+fig.tight_layout()
+fig.savefig(&quot;fig3_1.png&quot;, dpi=200)</pre></details><figure><img src="figs/figure-3.png" alt="Pulse raster and gap series" ><figcaption>Figure 3.1: (a) The first twelve pulses against the 1 s grid; the orange bar is the gap g<sub>0</sub>. (b) All 321 gaps.</figcaption></figure>
+
+<h3>What is going to be predicted</h3>
+<p>The quantity to predict is the <b>next gap</b> <i>g</i><sub><i>t</i>+1</sub>, in seconds. Because the sequence follows the Hénon rule, it is an exact function of the last two values of <i>x</i>:
+$$g_{t+1} = 1 + 0.4\,\big(x_{t+1} - x_{t+2}\big), \qquad x_{t+2} = F(x_t, x_{t+1}),$$
+where <i>F</i> is the Hénon rule written in the normalized units. It is quadratic in <i>x</i><sub><i>t</i>+1</sub>, so the <b>true function</b> is
+$$g_{t+1} = f(x_t, x_{t+1}) = 1 + 0.4\,\big(x_{t+1} - F(x_t, x_{t+1})\big),$$
+which is nonlinear. The regression in Section 4 only sees past gaps and fits a straight line, so it cannot reproduce <i>f</i>; its error is the price of that. The code writes out <i>F</i> (with <i>c</i> and <i>s</i> the midpoint and half-range of the raw sequence, so that raw <i>x</i> = <i>c</i> + <i>s</i><i>x̃</i>) and checks both formulas against the sequence.</p>
+<details class="code"><summary>Code</summary><pre># the true function to be predicted: the next gap as a function of the last two x values
+m, M = x_raw.min(), x_raw.max()
+c, s = (M + m) / 2, (M - m) / 2            # x_raw = c + s * x
+
+def F(u0, u1):
+    &quot;&quot;&quot;x_{t+2} from (x_t, x_{t+1}): the Henon rule written in the normalized units&quot;&quot;&quot;
+    return (1 - c + b * c - a * c**2 - 2 * a * c * s * u1 - a * s**2 * u1**2 + b * s * u0) / s
+
+def next_gap(u0, u1):
+    return 1 + 0.4 * (u1 - F(u0, u1))      # g_{t+1} = 1 + 0.4 (x_{t+1} - x_{t+2})
+
+t = np.arange(0, N - 2)
+print(&quot;max |F(x_t, x_t+1) - x_t+2|       =&quot;, np.abs(F(x[t], x[t + 1]) - x[t + 2]).max())
+print(&quot;max |next_gap(x_t, x_t+1) - g_t+1| =&quot;, np.abs(next_gap(x[t], x[t + 1]) - g[t + 1]).max())</pre></details><pre class="out"># max |F(x_t, x_t+1) - x_t+2|       = 1.4432899320127035e-15
+# max |next_gap(x_t, x_t+1) - g_t+1| = 4.884981308350689e-14</pre>
+
+<h1 id="s4">4 Regression of the next gap on the previous <i>h</i> gaps</h1>
+<p>For a history length <i>h</i> ≥ 1 and a current step <i>t</i>, the input is the row
+$$\mathbf a_t = (1,\ g_{t-h+1},\ \dots,\ g_t)$$
+and the target is the next gap <i>g</i><sub><i>t</i>+1</sub>. The fit is ordinary least squares with an intercept, using the training rows only:
+$$\hat\beta_h = \arg\min_\beta \sum_{t\in\text{train}} \big(g_{t+1} - \mathbf a_t^\top\beta\big)^2 ,\qquad \mathrm{MAE}_h = \frac{1}{|\text{test}|}\sum_{t\in\text{test}} \big|g_{t+1} - \mathbf a_t^\top\hat\beta_h\big| .$$</p>
+<ul>
+<li><b>Training set:</b> current steps <i>t</i> = <i>h</i> − 1, …, <i>T</i> − 1. The first <i>h</i> − 1 steps lack a full history and are dropped, so there are 221 − <i>h</i> rows: 220 for <i>h</i> = 1, 211 for <i>h</i> = 10. For <i>h</i> = 1 this is the RC script's training set (inputs 0 to 219, targets 1 to 220).</li>
+<li><b>Test set:</b> current steps <i>t</i> = <i>T</i> + 1, …, <i>T</i> + <i>S</i> − 1 = 221, …, 319, so 99 rows, the same for every <i>h</i>. The RC script's test inputs start at 221 as well. The 100th test row would need <i>x</i><sub>322</sub>, which does not exist in a 322-point sequence.</li>
+</ul>
+<details class="code"><summary>Code</summary><pre>def rows(g, h, t):
+    &quot;&quot;&quot;Inputs (1, g_{t-h+1}, ..., g_t) for the current steps t, and targets g_{t+1}.&quot;&quot;&quot;
+    X = np.column_stack([np.ones(len(t))] + [g[t - j] for j in range(h - 1, -1, -1)])
+    return X, g[t + 1]
+
+def split(g, h):
+    t_tr = np.arange(h - 1, T)         # training: t = h-1, ..., T-1  (needs a full history)
+    t_te = np.arange(T + 1, T + S)     # test:     t = T+1, ..., T+S-1 (the last step has no g_{t+1})
+    X_tr, y_tr = rows(g, h, t_tr)
+    X_te, y_te = rows(g, h, t_te)
+    return X_tr, y_tr, X_te, y_te
+
+print(&quot; h  n_train  n_test  inputs&quot;)
+for h in (1, 2, 3, 5, 10, 20):
+    X_tr, y_tr, X_te, y_te = split(g, h)
+    print(&quot;%2d  %7d  %6d  1, g_{t-%d}, ..., g_t&quot; % (h, len(y_tr), len(y_te), h - 1) if h &gt; 1
+          else &quot;%2d  %7d  %6d  1, g_t&quot; % (h, len(y_tr), len(y_te)))
+X_tr, y_tr, X_te, y_te = split(g, 3)
+print(&quot;h = 3, first training row:&quot;, np.round(X_tr[0], 4), &quot;-&gt; target&quot;, round(y_tr[0], 4))
+print(&quot;h = 3, first test row:    &quot;, np.round(X_te[0], 4), &quot;-&gt; target&quot;, round(y_te[0], 4))</pre></details><pre class="out">#  h  n_train  n_test  inputs
+#  1      220      99  1, g_t
+#  2      219      99  1, g_{t-1}, ..., g_t
+#  3      218      99  1, g_{t-2}, ..., g_t
+#  5      216      99  1, g_{t-4}, ..., g_t
+# 10      211      99  1, g_{t-9}, ..., g_t
+# 20      201      99  1, g_{t-19}, ..., g_t
+# h = 3, first training row: [1.     0.6868 1.4384 0.5378] -&gt; target 1.569
+# h = 3, first test row:     [1.     0.7655 1.4884 0.5391] -&gt; target 1.4584</pre>
+<details class="code"><summary>Code</summary><pre>fig, ax = plt.subplots(figsize=(6.8, 2.5))
+k = np.arange(len(g))
+ax.axvspan(0, T, color=&quot;#1b3a6b&quot;, alpha=0.08, lw=0)
+ax.axvspan(T + 1, len(g) - 1, color=&quot;#c0501a&quot;, alpha=0.10, lw=0)
+ax.plot(k[: T + 1], g[: T + 1], color=&quot;#1b3a6b&quot;, lw=0.9)
+ax.plot(k[T + 1:], g[T + 1:], color=&quot;#c0501a&quot;, lw=0.9)
+ax.text(T / 2, 1.88, &quot;training: gaps $g_0,\\dots,g_{220}$&quot;, ha=&quot;center&quot;, color=&quot;#1b3a6b&quot;)
+ax.text(T + 1 + (len(g) - T - 2) / 2, 1.88, &quot;test: $g_{221},\\dots,g_{320}$&quot;, ha=&quot;center&quot;, color=&quot;#c0501a&quot;)
+ax.set_ylim(0.1, 2.0)
+ax.set_xlabel(&quot;k&quot;)
+ax.set_ylabel(r&quot;gap $g_k$ (s)&quot;)
+ax.set_title(&quot;The first 220 steps train the line; the next 100 test it&quot;)
+fig.savefig(&quot;fig4_1.png&quot;, dpi=200)</pre></details><figure><img src="figs/figure-4.png" alt="Gap series split into training and test" ><figcaption>Figure 4.1: Which gaps are used. The line is fitted on the training gaps only and evaluated on the test gaps.</figcaption></figure>
+<blockquote><p><b>NB:</b> in the cell of the RC script that builds the test set, <code>Y_test_actual</code> is sliced exactly like <code>X_test</code> (<code>X[221:321]</code>), so its test target is the test input itself. Here the test target is the next gap, which is what the task means.</p></blockquote>
+
+<h3>Is this what Fig. 3j of the paper regressed? The evidence</h3>
+<p>The paper does not print its encoding formula, so this has to be inferred. Four pieces of evidence, three from the paper and one from the code below:</p>
+<ol>
+<li><b>Units.</b> The y axes of the paper's Fig. 3 read "Interspike Interval (s)", and its text gives the errors in seconds (for example 0.141 s for the next step). So the predicted quantity is a time in seconds, not <i>x</i> in [−1, 1].</li>
+<li><b>The feature is a copy of the gap.</b> The paper's Fig. 2e reports the error between the average ISI of a window and the delay between the two pulses that bound it: about 0.009 s (CON3) and 0.06 s (SYN3). So the organoid's ISI for the current window is a noisy copy of <i>g</i><sub><i>t</i></sub>, and a line from it to <i>g</i><sub><i>t</i>+1</i></sub> is the noisy version of the <i>h</i> = 1 control.</li>
+<li><b>The Hénon range.</b> The dashed ground-truth curves for Hénon in Fig. 3b, d, f and h run from about 0.5 to about 1.75 s (read by eye). The RC script's encoder gives gaps from 0.53 to 1.80 s.</li>
+<li><b>The Mackey-Glass range.</b> The ground truth in Fig. 3a, c, e and g stays between about 0.93 and 1.05 s (read by eye), almost flat around 1 s. With the RC script's encoder, a smooth series gives gaps that stay close to 1 s, because the gap depends on the <i>difference</i> of two neighbouring values. The stand-in Mackey-Glass series below, sampled every step, gives 0.93 to 1.06 s. An encoder with gap = 1 + 0.8<i>x</i> would instead spread any series over 0.20 to 1.80 s.</li>
+</ol>
+<details class="code"><summary>Code</summary><pre># Evidence about the paper&#x27;s Fig. 3j, part 1: how the encoder shapes the range of the gaps.
+def mackey_glass(n, sub, tau=17, p=10, burn=300):
+    &quot;&quot;&quot;Euler integration with step 1, kept every `sub` steps: a stand-in smooth chaotic series&quot;&quot;&quot;
+    steps = (n + burn) * sub
+    X = np.full(steps + tau + 1, 1.2)
+    for i in range(tau, steps + tau):
+        X[i + 1] = X[i] + 0.2 * X[i - tau] / (1 + X[i - tau] ** p) - 0.1 * X[i]
+    return X[tau + 1:][burn * sub::sub][:n]
+
+def gaps_two_ways(raw):
+    u = 2 * (raw - raw.min()) / (raw.max() - raw.min()) - 1
+    rc = np.diff(np.arange(len(u)) - (u - 1) / 2 * max_delay)   # RC script: pulse position shifted by x
+    alt = 1 + 0.8 * u                                            # alternative: gap = 1 + 0.8 x
+    return rc, alt
+
+print(&quot;gap ranges in seconds (the paper&#x27;s Fig. 3 y axes show Interspike Interval in seconds)&quot;)
+rc, alt = gaps_two_ways(x_raw)
+print(&quot;Henon          RC script encoder %.2f to %.2f | alternative 1+0.8x %.2f to %.2f&quot; % (rc.min(), rc.max(), alt.min(), alt.max()))
+for sub in (1, 3):
+    rc, alt = gaps_two_ways(mackey_glass(322, sub))
+    print(&quot;Mackey-Glass   RC script encoder %.2f to %.2f | alternative 1+0.8x %.2f to %.2f   (stand-in, every %d step)&quot; % (rc.min(), rc.max(), alt.min(), alt.max(), sub))
+
+# Evidence, part 2: what the control would be if the gap were 1 + 0.8 x instead
+alt_series = 1 + 0.8 * x
+for h in (1, 10):
+    X_tr, y_tr, X_te, y_te = split(alt_series, h)
+    beta = np.linalg.lstsq(X_tr, y_tr, rcond=None)[0]
+    print(&quot;alternative 1+0.8x, h = %2d: test MAE %.3f s&quot; % (h, np.abs(X_te @ beta - y_te).mean()))</pre></details><pre class="out"># gap ranges in seconds (the paper&#x27;s Fig. 3 y axes show Interspike Interval in seconds)
+# Henon          RC script encoder 0.53 to 1.80 | alternative 1+0.8x 0.20 to 1.80
+# Mackey-Glass   RC script encoder 0.93 to 1.06 | alternative 1+0.8x 0.20 to 1.80   (stand-in, every 1 step)
+# Mackey-Glass   RC script encoder 0.81 to 1.16 | alternative 1+0.8x 0.20 to 1.80   (stand-in, every 3 step)
+# alternative 1+0.8x, h =  1: test MAE 0.349 s
+# alternative 1+0.8x, h = 10: test MAE 0.292 s</pre>
+<p><b>Confidence.</b> Fairly high that the target in Fig. 3j is the gap in seconds made by this encoder: two independent series (Hénon and Mackey-Glass) both match its ranges, and the alternative encoder does not. Not certain, for these reasons: the formula itself is not printed; the Mackey-Glass series is my own stand-in and its sampling step is a guess; the ranges in the figure are read by eye; and I do not know the paper's exact feature set (average ISIs of many electrodes) or its split sizes. So the control is a comparison number, not a replication. If the encoder were instead gap = 1 + 0.8<i>x</i>, the control would be 0.349 s at <i>h</i> = 1 and 0.292 s at <i>h</i> = 10, above the organoid's roughly 0.24 s, and the conclusion in Section 5 would reverse.</p>
+
+<h1 id="s5">5 Test error</h1>
+<p>For each <i>h</i> from 1 to 20 the code fits on the training rows and measures MAE on the test rows, once on the sequence the RC script itself generates (x₀ = 0, x₁ = 1) and then on 200 other random sequences from the same Hénon rule, each with its own random <i>x</i><sub>0</sub>. For each one, the first 1000 steps are discarded (so that the start does not matter), the next 322 values are kept, and they are normalized, encoded and split exactly like the sequence of the RC script. The spread of the 200 test errors gives the error bars. The single sequence of the RC script has no error bar.</p>
+<details class="code"><summary>Code</summary><pre>def mae_vs_h(g, hmax=20):
+    tr, te = [], []
+    for h in range(1, hmax + 1):
+        X_tr, y_tr, X_te, y_te = split(g, h)
+        beta = np.linalg.lstsq(X_tr, y_tr, rcond=None)[0]
+        tr.append(np.abs(X_tr @ beta - y_tr).mean())
+        te.append(np.abs(X_te @ beta - y_te).mean())
+    X_tr, y_tr, X_te, y_te = split(g, 1)
+    guess = np.abs(y_te - np.median(y_tr)).mean()  # always predict the training median
+    return np.array(tr), np.array(te), guess
+
+def encode(xs):
+    xs = 2 * (xs - xs.min()) / (xs.max() - xs.min()) - 1
+    return np.diff(np.arange(len(xs)) - (xs - 1) / 2 * max_delay)
+
+tr_nb, te_nb, guess_nb = mae_vs_h(g)
+
+rng = np.random.default_rng(1)
+runs, TE, GUESS = 200, [], []
+while len(TE) &lt; runs:                              # 200 other random sequences (different x0), same protocol
+    x0 = rng.uniform(-0.5, 0.5)                    # a random x0; the first 1000 steps are discarded
+    s = henon(1000 + N, a, b, x0, 1 - a * x0 ** 2 + rng.uniform(-0.15, 0.15))[1000:]
+    if not np.all(np.isfinite(s)):
+        continue
+    _, te_s, gs = mae_vs_h(encode(s))
+    TE.append(te_s); GUESS.append(gs)
+TE = np.array(TE)
+med = np.median(TE, 0); lo = np.percentile(TE, 5, 0); hi = np.percentile(TE, 95, 0)
+
+print(&quot;test MAE in seconds; 200 random sequences with different x0; RC seq. = the sequence of RC4Maxwell_Henon_Train.ipynb&quot;)
+print(&quot; h   RC seq.  (train)   median   5%-95%&quot;)
+for h in (1, 2, 3, 5, 10, 20):
+    i = h - 1
+    print(&quot;%2d     %.3f    (%.3f)    %.3f   %.3f-%.3f&quot; % (h, te_nb[i], tr_nb[i], med[i], lo[i], hi[i]))
+print(&quot;guess the training median: RC-script sequence %.3f, median of the random sequences %.3f&quot; % (guess_nb, np.median(GUESS)))
+print(&quot;skill 1 - MAE/guess, h = 1 and 10: RC-script sequence %.2f and %.2f&quot; % (1 - te_nb[0] / guess_nb, 1 - te_nb[9] / guess_nb))</pre></details><pre class="out"># test MAE in seconds; 200 random sequences with different x0; RC seq. = the sequence of RC4Maxwell_Henon_Train.ipynb
+#  h   RC seq.  (train)   median   5%-95%
+#  1     0.206    (0.222)    0.216   0.193-0.237
+#  2     0.211    (0.225)    0.219   0.196-0.238
+#  3     0.197    (0.217)    0.213   0.186-0.233
+#  5     0.184    (0.195)    0.196   0.177-0.211
+# 10     0.158    (0.169)    0.170   0.157-0.186
+# 20     0.159    (0.159)    0.169   0.152-0.187
+# guess the training median: RC-script sequence 0.324, median of the random sequences 0.295
+# skill 1 - MAE/guess, h = 1 and 10: RC-script sequence 0.36 and 0.51</pre>
+<details class="code"><summary>Code</summary><pre>def fit_predict(g, h):
+    X_tr, y_tr, X_te, y_te = split(g, h)
+    beta = np.linalg.lstsq(X_tr, y_tr, rcond=None)[0]
+    return y_te, X_te @ beta, np.median(y_tr)
+
+steps = np.arange(T + 2, T + S + 1)        # the step whose gap is predicted: t+1 = 222, ..., 320
+fig, axes = plt.subplots(2, 1, figsize=(6.8, 4.7), sharex=True, sharey=True)
+for ax, h in zip(axes, (1, 10)):
+    y_te, p, guess = fit_predict(g, h)
+    ax.plot(steps, y_te, color=&quot;#c0501a&quot;, ls=&quot;--&quot;, lw=1.3, label=&quot;true next gap&quot;)
+    ax.plot(steps, p, color=&quot;#1b3a6b&quot;, lw=1.6, label=&quot;linear prediction&quot;)
+    ax.axhline(guess, color=&quot;#7a8190&quot;, lw=1.0, label=&quot;training median (constant guess)&quot;)
+    ax.set_ylabel(&quot;gap (s)&quot;)
+    ax.set_title(&quot;h = %d: prediction MAE %.3f s; the constant guess has %.3f s&quot; %
+                 (h, np.abs(p - y_te).mean(), np.abs(y_te - guess).mean()))
+axes[1].set_xlabel(&quot;step t+1 of the test set&quot;)
+fig.legend(*axes[0].get_legend_handles_labels(), loc=&quot;upper center&quot;, ncol=3)
+fig.subplots_adjust(top=0.84, hspace=0.45)
+fig.savefig(&quot;fig5_1.png&quot;, dpi=200)</pre></details><figure><img src="figs/figure-5.png" alt="Predicted and true next gap over the test set" ><figcaption>Figure 5.1: Test steps of the sequence of the RC script: true next gap (orange, dashed), linear prediction (blue, solid), and the constant guess of the training median (grey), for h = 1 (top) and h = 10 (bottom). The prediction follows the shape of the truth, yet its average miss is still 0.206 s and 0.158 s, against 0.324 s for the constant. The blue curve reaches the height of the orange peaks only occasionally.</figcaption></figure>
+<details class="code"><summary>Code</summary><pre>h_axis = np.arange(1, 21)
+fig, ax = plt.subplots(figsize=(6.8, 3.2))
+ax.axhspan(0.20, 0.26, color=&quot;#c0501a&quot;, alpha=0.15, lw=0)
+ax.text(20.4, 0.23, &quot;organoid, Hénon\n(paper, Fig. 3j)&quot;, color=&quot;#c0501a&quot;, va=&quot;center&quot;, ha=&quot;left&quot;)
+ax.axhline(np.median(GUESS), color=&quot;#7a8190&quot;, ls=&quot;--&quot;, lw=1.1)
+ax.text(20.4, np.median(GUESS), &quot;guess the\ntraining median&quot;, color=&quot;#5d6370&quot;, va=&quot;center&quot;, ha=&quot;left&quot;)
+ax.errorbar(h_axis, med, yerr=[med - lo, hi - med], color=&quot;#1b3a6b&quot;, marker=&quot;o&quot;, ms=4, lw=1.4,
+            capsize=2.5, label=&quot;median and 5-95% of 200 random sequences&quot;)
+ax.plot(h_axis, te_nb, color=&quot;#1b3a6b&quot;, marker=&quot;D&quot;, ms=3.5, lw=0, mfc=&quot;white&quot;, label=&quot;the RC script&#x27;s sequence, regenerated&quot;)
+ax.set_xlim(0.5, 20.5)
+ax.set_xticks([1, 2, 3, 5, 10, 15, 20])
+ax.set_ylim(0, 0.4)
+ax.set_xlabel(&quot;history h (previous gaps used)&quot;)
+ax.set_ylabel(&quot;test MAE (s)&quot;)
+ax.set_title(&quot;Linear fits on past gaps reach %.2f to %.2f s, against %.2f for guessing&quot; % (med.min(), med.max(), np.median(GUESS)))
+ax.legend(loc=&quot;lower left&quot;)
+fig.subplots_adjust(right=0.8)
+fig.savefig(&quot;fig5_2.png&quot;, dpi=200)</pre></details><figure><img src="figs/figure-6.png" alt="Test MAE against h with error bars" ><figcaption>Figure 5.2: Test MAE in seconds against the history h. Dots with bars: median and 5 to 95 percent range over 200 random sequences with different <i>x</i><sub>0</sub>. Open diamonds: the single fixed sequence that the code of the RC script produces (<i>x</i><sub>0</sub> = 0, <i>x</i><sub>1</sub> = 1), regenerated here from the rule, not read from recorded data. Dashed line: always predict the training median (median over the random sequences). Orange band: the medians of the eight Hénon boxes of Fig. 3j of the paper, about 0.20 to 0.26 s, read off the plot by eye.</figcaption></figure>
+<details class="code"><summary>Code</summary><pre>def predict(g, h):
+    X_tr, y_tr, X_te, y_te = split(g, h)
+    beta = np.linalg.lstsq(X_tr, y_tr, rcond=None)[0]
+    return y_te, X_te @ beta
+
+fig, axes = plt.subplots(1, 2, figsize=(6.8, 3.1), sharex=True, sharey=True)
+for ax, h in zip(axes, (1, 10)):
+    y_te, p = predict(g, h)
+    ax.plot([0.2, 1.8], [0.2, 1.8], color=&quot;#9aa1ad&quot;, lw=0.9)
+    ax.scatter(y_te, p, s=10, color=&quot;#1b3a6b&quot;, alpha=0.8, linewidths=0)
+    ax.set_title(&quot;h = %d: test MAE %.3f s&quot; % (h, np.abs(p - y_te).mean()))
+    ax.set_xlabel(r&quot;true next gap $g_{t+1}$ (s)&quot;)
+    ax.set_aspect(&quot;equal&quot;)
+axes[0].set_ylabel(&quot;predicted next gap (s)&quot;)
+fig.tight_layout()
+fig.savefig(&quot;fig5_3.png&quot;, dpi=200)</pre></details><figure><img src="figs/figure-7.png" alt="Predicted against true next gap" ><figcaption>Figure 5.3: Predicted against true next gap on the 99 test rows of the sequence of the RC script, for h = 1 and h = 10. The grey line is perfect prediction.</figcaption></figure>
+
+<p><b>What the control says.</b></p>
+<ul>
+<li>With <i>h</i> = 1 the linear control has test MAE about 0.21 s (RC script's sequence 0.206, median over the random sequences 0.216, 5 to 95 percent range 0.19 to 0.24 s).</li>
+<li>With <i>h</i> = 10 it is about 0.17 s (RC script's sequence 0.158, median 0.170, range 0.16 to 0.19 s), and it stops improving after about <i>h</i> = 10.</li>
+<li>Always guessing the training median gives about 0.32 s (RC script's sequence 0.324, median over the random sequences 0.295). On the RC script's sequence the line therefore removes 36 percent of that error at <i>h</i> = 1 and 51 percent at <i>h</i> = 10. So in gaps the control is clearly better than a constant, not just slightly.</li>
+<li>The organoid's Hénon medians in the paper, about 0.20 to 0.26 s, are above the <i>h</i> = 10 control and overlap the <i>h</i> = 1 control. The band is read off a figure by eye, and the paper's split and normalization may differ from the RC script's.</li>
+</ul>
+<blockquote><p><b>NB:</b> consecutive gaps share a value of <i>x</i>: <i>g</i><sub><i>t</i></sub> = 1 + 0.4(<i>x</i><sub><i>t</i></sub> − <i>x</i><sub><i>t</i>+1</sub>) and <i>g</i><sub><i>t</i>+1</sub> = 1 + 0.4(<i>x</i><sub><i>t</i>+1</sub> − <i>x</i><sub><i>t</i>+2</sub>). The encoding itself therefore puts a linear link between the current and the next gap, which is a likely reason why a line on gaps beats its constant guess by more than a line on <i>x</i> beats its own (0.44 against 0.49 in the earlier version of this page).</p></blockquote>
+
+</main>
+</body>
+</html>
