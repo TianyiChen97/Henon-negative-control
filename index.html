@@ -50,7 +50,7 @@ mjx-container[display="true"]{overflow-x:auto;overflow-y:hidden}
 <p class="meta"><em>Linear regression on the previous <i>h</i> gaps of the delay-encoded Hénon sequence</em><br><em>2026-12-09</em></p>
 
 <blockquote>
-<p>I think a proper control is to use a linear function to predict this nonlinear function and see how bad the error is going to be. Here the organoid is ignored completely. I simulate the sequence exactly as in the file you shared, <code>RC4Maxwell_Henon_Train.ipynb</code> (a Jupyter notebook; I call it <b>the RC script</b> on this page). The Python code under the “Code” buttons here is separate: I wrote it for this page, and it only copies the RC script's steps. I turn it into the delays between stimulation pulses, and fit a line that predicts the next delay from the previous <i>h</i> delays. The test error of that line is the number the organoid's error should be compared with.</p>
+<p>I think a proper control is to use a linear function to predict this nonlinear function and see how bad the error is going to be (Thanks to Dylan, we call it negative control). Here the organoid is ignored completely. I simulate the sequence the same as in the notebook: <code>RC4Maxwell_Henon_Train.ipynb</code> (namely <b>the RC script</b> on this page). According to the script and the paper (https://pure.johnshopkins.edu/en/publications/reservoir-computing-with-neural-organoids-for-comparative-studies/), we will use the delays between stimulation pulses encoding, and fit a linear regression model that predicts the next delay from the previous <i>h</i> delays. Since a linear function should be a bad fit for a nonlinear function, the performance of this model fit should tell us how bad is bad.</p>
 </blockquote>
 
 <h1 id="s1">1 The Hénon sequence</h1>
